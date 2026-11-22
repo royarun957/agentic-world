@@ -86,6 +86,7 @@ dependencies = [
     { name = "massive" },
     { name = "openai" },
     { name = "openai-agents", extra = ["viz"] },
+    { name = "openevals" },
     { name = "plotly" },
     { name = "pydantic" },
     { name = "pydantic-ai-slim", extra = ["mcp", "openai"] },
@@ -132,6 +133,7 @@ requires-dist = [
     { name = "massive", specifier = ">=2.8.0" },
     { name = "openai", specifier = ">=2.34.0" },
     { name = "openai-agents", extras = ["viz"], specifier = ">=0.15.1" },
+    { name = "openevals", specifier = ">=0.2.5" },
     { name = "plotly", specifier = ">=6.8.0" },
     { name = "pydantic", specifier = ">=2.13.3" },
     { name = "pydantic-ai-slim", extras = ["mcp", "openai"], specifier = ">=1.107.0" },
@@ -3856,6 +3858,22 @@ wheels = [
 [package.optional-dependencies]
 viz = [
     { name = "graphviz" },
+]
+
+[[package]]
+name = "openevals"
+version = "0.2.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "langchain" },
+    { name = "langchain-core" },
+    { name = "langchain-openai" },
+    { name = "langsmith" },
+    { name = "rich" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/93/37/40e096d98e34ba8ad128a5951fc5fb197f6540c2f80eaaa0267ffb063269/openevals-0.2.5.tar.gz", hash = "sha256:faa9059142654735ff1f5687a970928f781ba92b59ffdf6681182e2d07490d5a", size = 148956, upload-time = "2026-11-12T20:18:50.611Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f2/78/3775e9d959c1033d7ca637d2dff6f460d1fb92ca60b69323b3634786021d/openevals-0.2.5-py3-none-any.whl", hash = "sha256:60478e53d9ece176c90564dff84f4568b45d92ce40015b1738384f5a9665a03d", size = 112609, upload-time = "2026-11-12T20:18:48.993Z" },
 ]
 
 [[package]]

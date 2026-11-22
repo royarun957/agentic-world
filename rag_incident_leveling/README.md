@@ -20,13 +20,21 @@ rag_incident_leveling/
 ├── knowledgebase/        # 30 markdown source documents
 ├── vector_db/            # Chroma database (generated)
 ├── parent_store.json     # parent sections (generated, parent_child strategy only)
-└── src/
-    ├── config.yaml       # all settings
-    ├── common.py         # paths, config loading, embeddings shared by ingest and answer
-    ├── chunker.py        # chunking strategies and the strategy registry
-    ├── ingester.py       # load, chunk, embed, store, and retrieve
-    ├── answer.py         # query rewrite, retrieval, rerank, answer
-    └── app.py            # Gradio chat app
+├── src/
+│   ├── config.yaml       # all settings
+│   ├── common.py         # paths, config loading, embeddings shared by ingest and answer
+│   ├── chunker.py        # chunking strategies and the strategy registry
+│   ├── ingester.py       # load, chunk, embed, store, and retrieve
+│   ├── answer.py         # query rewrite, retrieval, rerank, answer
+│   └── app.py            # Gradio chat app
+└── tests/
+    ├── scenarios.jsonl           # 34 evaluation scenarios
+    ├── test_runner.py            # scenario model and loader
+    ├── evals.py                  # entry point: runs one or all scenarios and prints a summary
+    ├── retrieval_eval.py         # retrieval metrics (MRR, nDCG, keyword coverage)
+    ├── answer_eval_openevals.py  # answer-quality judges using LangChain openevals
+    ├── answer_eval_deepeval.py   # answer-quality judges using DeepEval
+    └── eval_types.py             # result type shared by both judge backends
 ```
 
 ## Setup
@@ -107,9 +115,71 @@ The `knowledgebase/` folder holds two kinds of documents:
 
 To add documents, put `.md` files in `knowledgebase/` and re-run the ingester. Each document's file name (without `.md`) is stored as its `doc_type` and shown as its source in the chat.
 
+## Evaluation
+
+`tests/evals.py` measures retrieval and answer quality against the scenarios in `tests/scenarios.jsonl`. Each evaluation calls OpenAI (the RAG pipeline plus the judges), so it costs a little. Run it from the `rag_incident_leveling` directory, after building the vector store.
+
+```bash
+cd rag_incident_leveling
+uv run tests/evals.py 0                          # one scenario in detail (0-based row number)
+uv run tests/evals.py                            # all scenarios, then a summary
+uv run tests/evals.py --workers 5                # all scenarios, 5 at a time
+uv run tests/evals.py --backend deepeval         # use DeepEval instead of openevals
+uv run tests/evals.py --backend both --limit 10  # both judges, first 10 scenarios only
+```
+
+| Option | Meaning |
+|---|---|
+| `test_number` | Evaluate that one scenario and print the scores and the judges' explanations. Leave it out to run every scenario. |
+| `--backend` | `openevals` (default), `deepeval`, or `both`. The answer is generated once and scored by each chosen backend. |
+| `--limit N` | When running all scenarios, only run the first N. |
+| `--workers N` | When running all scenarios, evaluate N at a time (default 1, which is sequential). |
+
+### Scenarios
+
+Each line of `scenarios.jsonl` is one JSON object:
+
+| Field | Meaning |
+|---|---|
+| `id` | Scenario name, such as `classify-03` |
+| `category` | `numeric_classification`, `fact_lookup`, `overrides_and_escalation`, `public_frameworks`, `multi_turn`, `unanswerable`, `out_of_scope`, `disclaimer` or `ambiguous` |
+| `question` | What the user asks |
+| `history` | Earlier chat turns, for multi-turn scenarios (otherwise empty) |
+| `expected_answer` | The reference answer the judges compare against |
+| `must_contain` | Keywords that must appear in the retrieved context |
+
+### What is measured
+
+- **Retrieval** (`retrieval_eval.py`): MRR, nDCG and keyword coverage, based on whether the `must_contain` keywords show up in the retrieved sections.
+- **Answer quality** (one set of judges per backend, scored 0-1 with a pass flag):
+
+| Concern | openevals | DeepEval |
+|---|---|---|
+| Correct against the reference | `correctness` | `correctness` |
+| Covers the whole reference | `completeness` | `completeness` |
+| Answers the question asked | `helpfulness` | `answer_relevancy` |
+| Supported by the retrieved context | `groundedness` | `faithfulness` |
+| Retrieved context is relevant | `retrieval_relevance` | `contextual_relevancy` |
+
+### The summary
+
+Running all scenarios prints progress lines as they finish, then one final summary: the overall pass count, a pass table by category, the retrieval means, a pass-rate and mean-score table per backend metric, the scenarios that did not pass (with the question and failing metrics), and any that errored.
+
+A scenario counts as passed when every `must_contain` keyword was retrieved and `correctness` and `completeness` passed on every chosen backend. The other metrics appear in the tables but do not decide pass or fail. The set is `GATING_METRICS` in `evals.py`.
+
+### Notes
+
+- Results vary slightly between runs, because the query rewrite and the judges are LLMs.
+- The retrieval metrics and the answer are produced by two separate runs of the pipeline, so they can differ for the same scenario.
+- Concurrent runs call OpenAI more heavily. If you see rate-limit (429) errors, lower `--workers`. A failed scenario is listed under "errored" and the run continues, but it is not retried.
+- Concurrent runs have been tested with `--backend openevals` only. `deepeval` and `both` have not been run with `--workers` above 1.
+- Do not run `ingester.py` while an evaluation is running.
+
 ## Troubleshooting
 
 - **Retrieval returns nothing or errors:** run `ingester.py` first. The app needs `vector_db/` to exist.
 - **Answers look stale after a config change:** re-run `ingester.py`.
 - **Authentication errors:** check that `OPENAI_API_KEY` is set in the root `.env`.
 - **Slow first start:** the local embedding model loads on startup. The HF Hub warning about unauthenticated requests is harmless.
+- **`evals.py` says `invalid int value` or `test_number` is required:** put the scenario number first and write the flag without a space, as in `uv run tests/evals.py 0 --backend deepeval`. To run every scenario, leave the number out entirely.
+- **Many scenarios fail with 429 errors in a concurrent run:** lower `--workers`.

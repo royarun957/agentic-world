@@ -1,4 +1,5 @@
 import json
+import threading
 from langchain_core.documents import Document
 from pathlib import Path
 from langchain_community.document_loaders import DirectoryLoader, TextLoader
@@ -52,15 +53,31 @@ def create_vector_store(documents):
     return vectorstore
 
 
+_open_lock = threading.Lock()
+
+
+def _open_vectorstore():
+    """Open the Chroma collection, one thread at a time.
+
+    Opening a client is where concurrent threads race (Chroma's first-time setup for a path
+    is not thread-safe), so this is serialised. Searches on the opened store run in parallel.
+    Opening on every call, rather than caching, means a re-ingest is picked up without a restart.
+    """
+    with _open_lock:
+        return Chroma(
+            collection_name=CHILD_COLLECTION,
+            persist_directory=DB_NAME,
+            embedding_function=embeddings,
+        )
+
+
 def retrieve(query: str, k: int = 4, fetch_k: int = 12):
     """Search the vector store and return up to k results, best first.
 
     Chunks with a parent_id are swapped for their (de-duplicated) parent section;
     chunks without one (flat strategies) are returned as they are.
     """
-    vectorstore = Chroma(
-        collection_name=CHILD_COLLECTION, persist_directory=DB_NAME, embedding_function=embeddings
-    )
+    vectorstore = _open_vectorstore()
     parent_path = Path(PARENT_STORE)
     parent_store = json.loads(parent_path.read_text()) if parent_path.exists() else {}
 
