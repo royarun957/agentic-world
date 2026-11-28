@@ -1,6 +1,6 @@
 model: "gpt-4o-mini"
 
-embedding_family: "huggingface"   # which entry of text_embedding_model to use
+embedding_family: "openai"   # which entry of text_embedding_model to use
 
 text_embedding_model:
   - family: "huggingface"

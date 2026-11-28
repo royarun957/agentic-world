@@ -1,6 +1,6 @@
 """Overall evaluation: retrieval metrics plus answer-quality judging.
 
-    uv run tests/evals.py [test_row_number] [--backend openevals|deepeval|both] [--limit N] [--workers N]
+    uv run tests/evals.py [test_row_number] [--backend openevals|deepeval|both] [--limit N] [--workers N] [--langsmith [--refresh]]
 
 With a test number, evaluates that one scenario in detail. Without it, runs all scenarios
 (or the first --limit), --workers at a time, and prints one final combined summary.
@@ -280,7 +280,23 @@ def main():
         default=1,
         help="when running all scenarios, how many to evaluate concurrently (default: 1)",
     )
+    parser.add_argument(
+        "--langsmith",
+        action="store_true",
+        help="run all scenarios as a LangSmith experiment (openevals judges) and view it in the UI",
+    )
+    parser.add_argument(
+        "--refresh", action="store_true", help="with --langsmith: rebuild the dataset from scenarios.jsonl"
+    )
     args = parser.parse_args()
+
+    if args.langsmith:
+        if args.test_number is not None or args.backend != "openevals":
+            parser.error("--langsmith runs all scenarios with the openevals judges only")
+        from langsmith_eval import run_langsmith
+
+        run_langsmith(args.limit, args.workers, refresh=args.refresh)
+        return
 
     if args.test_number is None:
         run_all_evaluation(args.backend, args.limit, args.workers)

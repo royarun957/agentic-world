@@ -95,7 +95,11 @@ Reply only with the list of ranked chunk ids, nothing else. Include all the chun
     ]
     response = openai.chat.completions.parse(model=config["model"], messages=messages, response_format=RankOrder)
     order = response.choices[0].message.parsed.order
-    return [chunks[i - 1] for i in order]
+    # The model can return out-of-range or duplicate ids, or skip some: keep valid unique ids
+    # in its order, then append anything it left out in the original retrieval order.
+    valid = list(dict.fromkeys(i for i in order if 1 <= i <= len(chunks)))
+    valid += [i for i in range(1, len(chunks) + 1) if i not in valid]
+    return [chunks[i - 1] for i in valid]
 
 def fetch_context(original_question, history=None):
     rewritten_question = rewrite_query(original_question, history)
