@@ -1,0 +1,33 @@
+{
+  "incident": {
+    "service": "DemoCloud",
+    "incident_id": "human-review-demo",
+    "name": "[DEMO] API errors in São Paulo",
+    "status": "identified",
+    "impact": "major",
+    "link": "https://example.com/",
+    "components": ["Core API", "São Paulo"],
+    "updates": [
+      "Synthetic vendor update: elevated Core API errors are limited to São Paulo. Other regions are healthy."
+    ]
+  },
+  "watcher": {
+    "is_service_incident": true,
+    "summary": "DemoCloud reports elevated Core API errors in São Paulo only.",
+    "affected": ["Core API", "São Paulo"]
+  },
+  "triage": {
+    "severity": "SEV2",
+    "global_impact": true,
+    "priority": true,
+    "rationale": "Intentionally incorrect demo proposal: classify a regional incident as global to exercise human review."
+  },
+  "verification": {
+    "corroborated": false,
+    "global_evidence": false,
+    "confidence": "low",
+    "summary": "Synthetic evidence: no independent reports support impact outside São Paulo.",
+    "regions": [],
+    "sources": []
+  }
+}

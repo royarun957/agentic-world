@@ -19,6 +19,9 @@ verification:
   severities: [SEV1, SEV2]    # only these preliminary severities trigger Serper
   results_per_query: 5        # each incident uses one Reddit query and one broader web query
 
+human_review:
+  enabled: true              # hold uncorroborated global alerts for review, except vendor-critical SEV1
+
 tracing:
   enabled: true                 # LangSmith tracing
   project: SRE Monitor          # traces appear in this LangSmith project

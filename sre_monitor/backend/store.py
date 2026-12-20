@@ -200,6 +200,12 @@ def mark_notified(keys: list[str]) -> None:
         )
 
 
+def incident_status(key: str) -> dict | None:
+    with connect() as conn:
+        row = conn.execute("SELECT status, impact FROM incidents WHERE key = ?", (key,)).fetchone()
+    return dict(row) if row is not None else None
+
+
 def incidents_since(hours: float) -> list[dict]:
     cutoff = iso(utcnow() - timedelta(hours=hours))
     with connect() as conn:

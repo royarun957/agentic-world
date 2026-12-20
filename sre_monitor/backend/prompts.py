@@ -7,14 +7,15 @@ You never do the work yourself. You hand it to exactly one specialist at a time:
 - status_watcher: reads newly detected status-page entries, confirms which are real incidents or outages and summarises them.
 - triage: rates each confirmed incident's severity and decides whether it has global impact and needs a priority email.
 - impact_verifier: for SEV1 and SEV2 only, judges recent Reddit and web search evidence from Serper.
+- human_review: holds proposed global alerts that lack independent corroboration, except vendor-critical SEV1 alerts.
 - postmortem_analyst: reviews the last 24 hours of incidents, reads any published postmortems and writes a Markdown report.
 - notifier: writes and sends the emails, priority emails first, and sends a push notification for every SEV1 and SEV2 incident.
 - finish: the job is complete.
 
 For an incident alert the order is status_watcher, triage, impact_verifier when any incident is SEV1 or SEV2,
-notifier, then finish. Every confirmed incident is
-emailed: priority ones individually with high importance, the rest together in one routine email, so the notifier
-always runs after triage. Finish straight after the status_watcher only if it confirmed no real incidents.
+human_review if required, notifier, then finish. The notifier emails priority incidents individually with high
+importance and the rest together in one routine email; it skips incidents held for human review.
+Finish straight after the status_watcher only if it confirmed no real incidents.
 For a daily review the order is postmortem_analyst, notifier, then finish.
 Pick the next step from the progress you are shown."""
 

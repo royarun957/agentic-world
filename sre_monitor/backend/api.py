@@ -1,24 +1,37 @@
-"""Read-only HTTP API and dashboard over the monitor's database.
+"""Dashboard API for monitor data and local alert review.
 
-The engine writes the database; this only reads it. From the sre_monitor directory:
+From the sre_monitor directory:
 
     uv run uvicorn backend.api:app --port 8100
 """
 
+import logging
 import re
+from ipaddress import ip_address
 from pathlib import Path
+from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
-from . import store
-from .agents import REPORTS_DIR
+from . import review, store
+from .agents import REPORTS_DIR, _send_incident_items
 from .settings import get_settings, model_label
 
 DASHBOARD = Path(__file__).resolve().parent / "dashboard.html"
 REPORT_NAME = re.compile(r"^postmortem-[\d-]+\.md$")
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="SRE Monitor")
+
+
+def _is_local(host: str | None) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return host is not None and ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -57,6 +70,34 @@ def activity(limit: int = 80) -> list[dict]:
 @app.get("/api/emails")
 def emails(limit: int = 30) -> list[dict]:
     return store.recent_emails(limit)
+
+
+@app.get("/api/reviews")
+async def review_overview(request: Request) -> dict:
+    local = bool(request.client and _is_local(request.client.host) and _is_local(request.url.hostname))
+    return {**await review.review_overview(), "can_submit": local}
+
+
+@app.post("/api/reviews/{review_id}")
+async def decide_review(review_id: UUID, decision: review.ReviewDecision, request: Request) -> dict:
+    # This dashboard has no user authentication. Only its local, same-origin page may send notifications.
+    if (
+        not request.client
+        or not _is_local(request.client.host)
+        or not _is_local(request.url.hostname)
+        or request.headers.get("origin") != f"{request.url.scheme}://{request.url.netloc}"
+    ):
+        raise HTTPException(status_code=403, detail="Open the local dashboard to submit a review decision.")
+    try:
+        result = await review.resolve_review(review_id.hex, decision, _send_incident_items)
+    except review.ReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.error("Review %s could not finish (%s)", review_id, type(exc).__name__)
+        raise HTTPException(
+            status_code=500, detail="Could not finish the review. Check Activity and Notifications before retrying."
+        ) from exc
+    return {"outcome": result["outcome"], "emails": result["emails"], "dry_run": result["dry_run"]}
 
 
 @app.get("/api/reports")

@@ -42,9 +42,27 @@
   .log .agent { font-weight:700; }
   .Orchestrator { color:#4ea1ff; } .Status-Watcher { color:#1abc9c; } .Triage { color:#f39c12; }
   .Notifier { color:#9b59b6; } .Postmortem-Analyst { color:#e84393; } .Poller, .Engine { color:#e74c3c; }
+  .Human-Review { color:var(--minor); }
   .empty { color:var(--muted); }
   pre.report { white-space:pre-wrap; font:12px/1.5 Menlo,Consolas,monospace; max-height:520px; overflow:auto; margin:0; }
   select { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px; }
+  .review-evidence { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr)); gap:12px; }
+  .review-evidence div { overflow-wrap:anywhere; }
+  .review-evidence ul { margin:4px 0; padding-left:20px; }
+  .review-evidence a { color:var(--accent); }
+  .review-form fieldset { display:flex; flex-wrap:wrap; align-items:end; gap:10px; padding:0; margin:12px 0 0; border:0; }
+  .review-form label { display:grid; gap:4px; }
+  .review-form .review-reason { flex:1 1 260px; }
+  .review-form input { width:100%; min-width:0; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px; }
+  .review-form button { border:0; border-radius:6px; padding:6px 12px; background:var(--accent); color:#101318; font-weight:600; cursor:pointer; }
+  .review-form button:disabled { opacity:.6; cursor:wait; }
+  .review-form [hidden] { display:none; }
+  #review-status:not(:empty) { margin:8px 0; }
+  .decision-history { margin-top:14px; }
+  .decision-history summary { cursor:pointer; font-weight:600; }
+  .decision-list { display:grid; gap:8px; margin-top:8px; }
+  .decision-entry { border:1px solid var(--line); border-radius:8px; padding:8px 10px; overflow-wrap:anywhere; }
+  .incident-decision { border-left:2px solid var(--accent); margin-top:8px; padding-left:8px; overflow-wrap:anywhere; }
   @media (max-width:1000px) { main { grid-template-columns:1fr; } }
 </style>
 </head>
@@ -56,6 +74,15 @@
 </header>
 <main>
   <section class="full"><h2>Vendor status</h2><div class="services" id="services"></div></section>
+  <section class="full">
+    <h2>Human review <span class="pill" id="review-count">0 pending</span></h2>
+    <div id="review-status" role="status"></div>
+    <div id="reviews"><div class="empty">Loading pending reviews…</div></div>
+    <details class="decision-history" open>
+      <summary>Recent human decisions</summary>
+      <div class="decision-list" id="review-decisions"><div class="empty">Loading decisions…</div></div>
+    </details>
+  </section>
   <section><h2>Active incidents</h2><div id="active"></div></section>
   <section><h2>Agent activity</h2><div class="log" id="activity"></div></section>
   <section><h2>Incidents in the last 24 hours</h2><div id="recent"></div></section>
@@ -68,25 +95,205 @@
 <script>
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const when = (iso) => iso ? new Date(iso).toLocaleString() : "never";
-const getJson = async (url) => (await fetch(url)).json();
+async function getJson(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+function safeHref(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" || url.protocol === "http:") return esc(url.href);
+  } catch { /* Missing or unusable link. */ }
+  return "#";
+}
 
 function badges(incident) {
-  let html = incident.severity ? `<span class="badge ${incident.severity}">${incident.severity}</span>`
+  let html = incident.severity ? `<span class="badge ${esc(incident.severity)}">${esc(incident.severity)}</span>`
                                : `<span class="badge untriaged">not triaged</span>`;
   if (incident.global_impact) html += ` <span class="badge GLOBAL">GLOBAL</span>`;
   return html;
 }
 
+const latestDecisions = new Map();
+let currentIncidents;
+
+function decisionLabel(decision) {
+  if (!decision.outcome) return {approve: "Approval recorded", edit: "Edit recorded", suppress: "Suppression recorded"}[decision.action];
+  if (decision.outcome.startsWith("stale")) return "Stale review";
+  return {approve: "Approved", edit: "Edited and approved", suppress: "Suppressed"}[decision.action];
+}
+
+function reviewClassification(severity, globalImpact) {
+  return `${esc(severity)} · ${globalImpact ? "Global" : "Regional"}`;
+}
+
+function decisionDetail(decision) {
+  const proposed = reviewClassification(decision.proposed_severity, decision.proposed_global_impact);
+  const reviewed = decision.reviewed_severity
+    ? reviewClassification(decision.reviewed_severity, decision.reviewed_global_impact) : null;
+  const classification = reviewed && reviewed !== proposed
+    ? `${proposed} → ${reviewed}` : reviewed || `Proposed: ${proposed}`;
+  const delivery = decision.notification_count
+    ? `${decision.notification_successes} of ${decision.notification_count} ${decision.dry_run ? "previews created" : "notifications sent"}`
+    : decision.outcome ? "No notifications sent" : "Delivery not confirmed";
+  return `<div><strong>${esc(decisionLabel(decision))}</strong> · ${classification}
+    ${decision.dry_run ? '<span class="pill">Dry run</span>' : ""}</div>
+    <div>${esc(decision.reason)}</div><div class="empty">${delivery} · ${when(decision.updated_at)}</div>`;
+}
+
 function incidentCard(incident) {
+  const decision = latestDecisions.get(incident.key);
+  const currentDecision = decision?.vendor_impact === incident.impact ? decision : null;
+  const dryRunEdit = currentDecision?.dry_run && currentDecision.action === "edit" && currentDecision.reviewed_severity;
   return `<div class="incident ${incident.priority ? "priority" : ""}">
-    <div class="top">${badges(incident)}<span>${esc(incident.service)}</span><span>${esc(incident.status)}</span>
+    <div class="top">${dryRunEdit ? "<span>Original triage:</span>" : ""}${badges(incident)}<span>${esc(incident.service)}</span><span>${esc(incident.status)}</span>
       <span>impact: ${esc(incident.impact)}</span><span>${when(incident.created_at)}</span></div>
-    <h3><a href="${esc(incident.link)}" target="_blank" rel="noopener">${esc(incident.name)}</a></h3>
+    <h3><a href="${safeHref(incident.link)}" target="_blank" rel="noopener">${esc(incident.name)}</a></h3>
     <div>${esc(incident.summary || (incident.updates || [])[0] || "")}</div>
     ${incident.triage_reason ? `<div class="empty" style="margin-top:4px">Triage: ${esc(incident.triage_reason)}</div>` : ""}
     ${incident.verification_summary ? `<div class="empty" style="margin-top:4px">External verification (${esc(incident.verification_confidence)}): ${esc(incident.verification_summary)}
-      ${(incident.verification_sources || []).map((url, i) => `<a href="${esc(url)}" target="_blank" rel="noopener">source ${i + 1}</a>`).join(" · ")}</div>` : ""}
+      ${(incident.verification_sources || []).map((url, i) => `<a href="${safeHref(url)}" target="_blank" rel="noopener">source ${i + 1}</a>`).join(" · ")}</div>` : ""}
+    ${currentDecision ? `<div class="incident-decision"><div class="empty">Human decision</div>${decisionDetail(currentDecision)}</div>` : ""}
   </div>`;
+}
+
+function reviewCard(data, canSubmit) {
+  const card = document.createElement("article");
+  card.className = "incident";
+  card.dataset.reviewId = data.review_id;
+  const evidence = data.verification;
+  const sources = (evidence?.sources || []).map((url, i) =>
+    `<a href="${safeHref(url)}" target="_blank" rel="noopener">Source ${i + 1}</a>`).join(" · ");
+  card.innerHTML = `
+    <div class="top">${badges({severity: data.proposed_severity, global_impact: data.proposed_scope === "global"})}
+      <span>${esc(data.service)} · ${esc(data.status)} · vendor impact: ${esc(data.vendor_impact)}</span>
+      ${data.dry_run ? '<span class="pill">Dry run</span>' : ""}</div>
+    <h3><a href="${safeHref(data.vendor_link)}" target="_blank" rel="noopener">${esc(data.title)}</a></h3>
+    <p>${esc(data.why)}</p>
+    <div class="review-evidence">
+      <div><strong>Vendor updates</strong>
+        ${data.vendor_updates.length ? `<ul>${data.vendor_updates.map((text) => `<li>${esc(text)}</li>`).join("")}</ul>` : '<div class="empty">No updates provided.</div>'}</div>
+      <div><strong>Watcher and triage</strong><div>${esc(data.watcher_summary)}</div>
+        <div>${esc(data.affected.join(", "))}</div><div class="empty">${esc(data.triage_rationale)}</div></div>
+      <div><strong>Independent verification</strong>
+        <div>${esc(evidence?.summary || "No independent verification available.")}</div>
+        ${evidence?.confidence ? `<div class="empty">Confidence: ${esc(evidence.confidence)}</div>` : ""}
+        ${evidence?.regions?.length ? `<div class="empty">Regions: ${esc(evidence.regions.join(", "))}</div>` : ""}
+        <div>${sources}</div></div>
+    </div>
+    ${canSubmit ? `
+    <p class="empty">${data.dry_run ? "Approving or editing creates notification previews only."
+      : "Approving or editing can send email and push notifications."} Suppressing sends nothing.</p>
+    <form class="review-form">
+      <fieldset>
+        <label>Decision
+          <select name="action" required>
+            <option value="">Choose an action</option>
+            <option value="approve">Approve</option>
+            <option value="edit">Edit and approve</option>
+            <option value="suppress">Suppress</option>
+          </select>
+        </label>
+        <label class="review-edit" hidden>Severity
+          <select name="severity"><option value="">Keep proposed</option>
+            <option>SEV1</option><option>SEV2</option><option>SEV3</option><option>SEV4</option>
+          </select>
+        </label>
+        <label class="review-edit" hidden>Scope
+          <select name="scope"><option value="">Keep proposed</option>
+            <option value="regional">Regional</option><option value="global">Global</option>
+          </select>
+        </label>
+        <label class="review-reason">Reason <input name="reason" required></label>
+        <button type="submit">Apply decision</button>
+      </fieldset>
+    </form>` : '<p class="empty">Open the dashboard on the monitor machine to make a decision.</p>'}`;
+  if (canSubmit) {
+    const form = card.querySelector("form");
+    form.elements.action.addEventListener("change", () => {
+      for (const field of form.querySelectorAll(".review-edit")) field.hidden = form.elements.action.value !== "edit";
+    });
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      submitReview(data.review_id, form);
+    });
+  }
+  return card;
+}
+
+const reviewStatus = document.getElementById("review-status");
+const reviewCards = new Map();
+const reviewSubmissions = new Set();
+let reviewFetch = 0;
+
+async function refreshReviews() {
+  const fetchId = ++reviewFetch;
+  try {
+    const { reviews, decisions = [], can_submit: canSubmit } = await getJson("/api/reviews");
+    if (fetchId !== reviewFetch || reviewSubmissions.size) return;
+    const active = new Set(reviews.map((row) => row.review_id));
+    for (const [id, card] of reviewCards) {
+      if (!active.has(id)) { card.remove(); reviewCards.delete(id); }
+    }
+    const list = document.getElementById("reviews");
+    list.querySelector(".review-empty")?.remove();
+    list.querySelector(":scope > .empty")?.remove();
+    for (const row of reviews) {
+      if (reviewCards.has(row.review_id)) continue; // Don't discard a reason being typed during a refresh.
+      const card = reviewCard(row, canSubmit);
+      reviewCards.set(row.review_id, card);
+      list.append(card);
+    }
+    if (!reviews.length) list.innerHTML = '<div class="empty review-empty">No alerts waiting for review.</div>';
+    document.getElementById("review-count").textContent = `${reviews.length} pending`;
+    document.getElementById("review-decisions").innerHTML = decisions.length
+      ? decisions.map((decision) => `<div class="decision-entry">
+          <div class="empty">${esc(decision.service)} · ${esc(decision.title)}</div>${decisionDetail(decision)}</div>`).join("")
+      : '<div class="empty">No human decisions recorded yet.</div>';
+    latestDecisions.clear();
+    for (const decision of decisions) {
+      if (!latestDecisions.has(decision.incident_key)) latestDecisions.set(decision.incident_key, decision);
+    }
+    if (currentIncidents) renderIncidents(currentIncidents);
+  } catch (error) {
+    if (fetchId === reviewFetch && !reviewSubmissions.size) reviewStatus.textContent = `Could not load reviews: ${error.message}`;
+  }
+}
+
+async function submitReview(id, form) {
+  if (reviewSubmissions.has(id)) return;
+  const { action, reason, severity, scope } = Object.fromEntries(new FormData(form));
+  if (!reason.trim()) { reviewStatus.textContent = "Enter a review reason."; form.elements.reason.focus(); return; }
+  if (action === "edit" && !severity && !scope) { reviewStatus.textContent = "Choose a severity or scope to edit."; return; }
+  const decision = { action, reason: reason.trim() };
+  if (action === "edit") {
+    if (severity) decision.severity = severity;
+    if (scope) decision.global_impact = scope === "global";
+  }
+  reviewSubmissions.add(id);
+  const fields = form.querySelector("fieldset");
+  fields.disabled = true;
+  reviewStatus.textContent = "Applying decision…";
+  try {
+    const response = await fetch(`/api/reviews/${encodeURIComponent(id)}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(decision),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Review request failed.");
+    const notifications = result.emails.length
+      ? ` · ${result.emails.filter((message) => message.sent).length} of ${result.emails.length} ${result.dry_run ? "previews created" : "notifications sent"}`
+      : "";
+    reviewStatus.textContent = `Review: ${result.outcome}${notifications}.`;
+    refresh();
+  } catch (error) {
+    reviewStatus.textContent = error.message;
+  } finally {
+    fields.disabled = false;
+    reviewSubmissions.delete(id);
+    refreshReviews();
+  }
 }
 
 async function refreshOverview() {
@@ -97,20 +304,24 @@ async function refreshOverview() {
     `Every ${data.poll_interval_minutes} min · daily review after ${data.daily_review_hour}:00 (last: ${data.last_daily_review || "never"})`;
   document.getElementById("services").innerHTML = data.services.map((s) => `
     <div class="svc ${esc(s.error ? "unknown" : s.indicator)}">
-      <a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>
+      <a href="${safeHref(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a>
       <div class="desc">${esc(s.error ? "Unreachable: " + s.error : s.description)}</div>
       ${(s.degraded_components || []).length ? `<div class="desc">${s.degraded_components.length} degraded component(s)</div>` : ""}
     </div>`).join("");
 }
 
 async function refreshIncidents() {
-  const data = await getJson("/api/incidents?hours=24");
+  currentIncidents = await getJson("/api/incidents?hours=24");
+  renderIncidents(currentIncidents);
+}
+
+function renderIncidents(data) {
   document.getElementById("active").innerHTML = data.active.length
     ? data.active.map(incidentCard).join("") : `<div class="empty">No open incidents on the monitored status pages.</div>`;
   document.getElementById("recent").innerHTML = data.recent.length ? `<table>
     <tr><th>Service</th><th>Incident</th><th>Triage</th><th>Status</th><th>Opened</th></tr>
     ${data.recent.map((i) => `<tr><td>${esc(i.service)}</td>
-      <td><a href="${esc(i.link)}" target="_blank" rel="noopener">${esc(i.name)}</a></td>
+      <td><a href="${safeHref(i.link)}" target="_blank" rel="noopener">${esc(i.name)}</a></td>
       <td>${badges(i)}</td><td>${esc(i.status)}</td><td>${when(i.created_at)}</td></tr>`).join("")}
   </table>` : `<div class="empty">No incidents in the last 24 hours.</div>`;
 }
@@ -157,8 +368,9 @@ async function refresh() {
   }
 }
 
-refresh(); refreshReports();
+refresh(); refreshReports(); refreshReviews();
 setInterval(refresh, 10000);
+setInterval(refreshReviews, 10000);
 setInterval(refreshReports, 60000);
 </script>
 </body>

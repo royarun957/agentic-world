@@ -8,6 +8,7 @@ transfer of control is a handoff rather than a fixed edge.
 import asyncio
 import json
 import operator
+from contextvars import Context
 from datetime import datetime
 from html import escape
 from typing import Annotated, Literal, TypedDict
@@ -26,6 +27,7 @@ from deepeval.tracing import update_current_trace
 from . import store
 from .emailer import PUSH_SEVERITIES, recipients, send_email, send_push
 from .email_templates import markdown_to_email_html, shell
+from .review import needs_review, queue_reviews
 from .settings import PROJECT_DIR, get_llm, get_settings, model_label
 from .sources import read_page_text
 from .serper import search_incident_evidence
@@ -47,7 +49,7 @@ MAX_ORCHESTRATOR_TURNS = 8
 SEVERITY_COLOURS = {"SEV1": "#c0392b", "SEV2": "#e67e22", "SEV3": "#f1c40f", "SEV4": "#7f8c8d"}
 
 NextStep = Literal[
-    "status_watcher", "triage", "impact_verifier", "postmortem_analyst", "notifier", "finish"
+    "status_watcher", "triage", "impact_verifier", "human_review", "postmortem_analyst", "notifier", "finish"
 ]
 
 
@@ -58,6 +60,7 @@ class MonitorState(TypedDict, total=False):
     reports: list[dict]
     triage: list[dict]
     verification: list[dict]
+    pending_reviews: dict[str, str]
     report_markdown: str
     report_path: str
     emails: list[dict]
@@ -135,6 +138,12 @@ def _required_next(state: MonitorState) -> NextStep:
             return "triage"
         if _needs_verification(state) and "verification" not in state:
             return "impact_verifier"
+        if (
+            "pending_reviews" not in state
+            and get_settings().human_review.enabled
+            and any(needs_review(item) for item in _incident_items(state))
+        ):
+            return "human_review"
         return "notifier" if "emails" not in state else "finish"
     if "report_markdown" not in state:
         return "postmortem_analyst"
@@ -159,6 +168,8 @@ def _progress(state: MonitorState) -> str:
             lines.append(f"impact_verifier: done, {corroborated} incident(s) independently corroborated")
         elif _needs_verification(state):
             lines.append("impact_verifier: required for SEV1/SEV2, not run yet")
+        if state.get("pending_reviews"):
+            lines.append(f"{len(state['pending_reviews'])} incident(s) held for human review; notify the remaining incidents only")
     else:
         lines.append(
             f"postmortem_analyst: done, report at {state['report_path']}"
@@ -172,7 +183,7 @@ def _progress(state: MonitorState) -> str:
 async def orchestrator(
     state: MonitorState,
 ) -> Command[
-    Literal["status_watcher", "triage", "impact_verifier", "postmortem_analyst", "notifier", "__end__"]
+    Literal["status_watcher", "triage", "impact_verifier", "human_review", "postmortem_analyst", "notifier", "__end__"]
 ]:
     update_current_trace(
         name=f"SRE Monitor - {state['mode'].replace('_', ' ').title()}",
@@ -183,6 +194,8 @@ async def orchestrator(
     required = _required_next(state)
     if turns > MAX_ORCHESTRATOR_TURNS:
         choice, reason = "finish", "Turn limit reached"
+    elif required == "human_review":
+        choice, reason = required, "Hold proposed global alerts without independent corroboration"
     else:
         try:
             decision = await get_llm().with_structured_output(Handoff).ainvoke(
@@ -435,6 +448,17 @@ def _incident_items(state: MonitorState) -> list[dict]:
     return sorted(items, key=lambda item: (not item["priority"], order[item["severity"]]))
 
 
+async def human_review(state: MonitorState) -> Command[Literal["orchestrator"]]:
+    held = [item for item in _incident_items(state) if needs_review(item)]
+    # Each review is its own checkpointed graph, not a subgraph interrupt of this poll.
+    pending = await asyncio.create_task(
+        queue_reviews(held, state.get("dry_run", False), _send_incident_items), context=Context()
+    )
+    return Command(goto="orchestrator", update={
+        "pending_reviews": pending, "handoffs": ["human_review -> orchestrator"],
+    })
+
+
 def _incident_html(item: dict) -> str:
     colour = SEVERITY_COLOURS[item["severity"]]
     badge_text = "#ffffff" if item["severity"] in {"SEV1", "SEV2"} else "#172033"
@@ -511,8 +535,14 @@ def _wrap_email(headline: str, body: str) -> str:
 
 
 async def _notify_incidents(state: MonitorState) -> list[dict]:
-    items = _incident_items(state)
-    dry_run = state.get("dry_run", False)
+    held = state.get("pending_reviews", {})
+    return await _send_incident_items(
+        [item for item in _incident_items(state) if item["key"] not in held],
+        state.get("dry_run", False),
+    )
+
+
+async def _send_incident_items(items: list[dict], dry_run: bool) -> list[dict]:
     emails = []
     for item in [item for item in items if item["priority"]]:
         copy = await _email_copy([item])
@@ -724,6 +754,7 @@ def build_graph():
     graph.add_node("status_watcher", status_watcher)
     graph.add_node("triage", triage)
     graph.add_node("impact_verifier", impact_verifier)
+    graph.add_node("human_review", human_review)
     graph.add_node("notifier", notifier)
     graph.add_node("postmortem_analyst", postmortem_analyst)
     graph.add_edge(START, "orchestrator")

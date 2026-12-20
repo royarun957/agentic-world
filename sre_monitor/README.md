@@ -5,7 +5,7 @@ detects newly reported or escalating incidents, evaluates severity and global im
 alerts containing a concise summary and the original incident link.
 
 It also produces a daily Markdown review of incidents and available postmortems from the previous 24 hours,
-while a read-only web dashboard provides a live operational view.
+while a local web dashboard shows operational status and lets on-call reviewers act on held alerts.
 
 Created by [Arunendu Roy](https://www.linkedin.com/in/arunenduroy/).
 
@@ -19,7 +19,7 @@ Created by [Arunendu Roy](https://www.linkedin.com/in/arunenduroy/).
 - Sends Pushover notifications for SEV1 and SEV2; SEV1 uses high priority.
 - Generates and emails a daily Markdown incident/postmortem report.
 - Stores operational state, activity and notification history in SQLite.
-- Exposes a live dashboard and read-only JSON API.
+- Exposes a live dashboard and JSON API, with local controls for human review.
 - Sends LangGraph, model and tool traces to LangSmith, and to Langfuse when its keys are set.
 
 The default configuration monitors GitHub, Cloudflare, Zscaler, OpenAI and Zoom. Services can be added or
@@ -35,8 +35,9 @@ required stages cannot be skipped.
 3. **Triage** assigns severity, priority and preliminary global-impact status.
 4. **Impact Verifier** runs for SEV1/SEV2 incidents and judges independent Serper evidence. Reddit alone is
    never treated as proof of global impact.
-5. **Notifier** sends routine or priority email and push notifications.
-6. **Postmortem Analyst** handles the separate daily review workflow and writes
+5. **Human Review** holds open incidents with a proposed global scope that lacks independent support.
+6. **Notifier** sends routine or priority email and push notifications for incidents not held for review.
+7. **Postmortem Analyst** handles the separate daily review workflow and writes
    `reports/postmortem-<date>.md`.
 
 The selected model is shared by every agent in a run. Models are called only when an incident is new,
@@ -49,10 +50,11 @@ escalated, or undergoing the scheduled daily review.
 - `backend/tracing.py` — LangSmith setup from `config.yaml`, DeepEval and Langfuse trace callbacks, run names
   and tags.
 - `backend/watcher_evaluation.py` — background faithfulness grades for live Watcher reports.
+- `backend/review.py` — persistent human review and the approval CLI.
 - `backend/sources.py` — Statuspage, RSS and Zscaler data collection.
 - `backend/serper.py` — independent outage-evidence search.
 - `backend/emailer.py` — SMTP email and Pushover delivery.
-- `backend/api.py` and `backend/dashboard.html` — dashboard and read-only API.
+- `backend/api.py` and `backend/dashboard.html` — dashboard, monitor data API, and local review controls.
 - `backend/store.py` — SQLite persistence in `data/monitor.db`.
 - `backend/prompts.py` — all agent prompts.
 - `config.yaml` — services, model, schedule, verification, tracing and recipients.
@@ -125,7 +127,7 @@ uv run uvicorn backend.api:app --port 8100
 ```
 
 Open http://localhost:8100 to view current service health, active and recent incidents, agent activity,
-notification history and generated reports.
+notification history, generated reports, and pending human reviews.
 
 Useful one-off commands:
 
@@ -136,6 +138,47 @@ uv run -m backend.engine --once --dry-run
 ```
 
 `--dry-run` writes email and push previews to `data/outbox` instead of sending them.
+
+## Human review
+
+With `human_review.enabled: true`, an open incident with proposed global impact and no independent
+global evidence pauses before email or push. SEV1 incidents with a vendor-reported `critical` impact
+bypass review. Routine and independently corroborated alerts from the same poll still go out.
+Watcher faithfulness scores and the daily review do not participate in this gate.
+
+In the [local dashboard](http://localhost:8100), open **Human review**. Read the vendor updates, Watcher
+summary, proposed severity and scope, and verification evidence. Choose **Approve**, **Edit and approve**,
+or **Suppress**, enter a reason, and apply the decision. **Recent human decisions** retains the action,
+reason, classification changes and delivery result after the alert leaves the queue. The active incident
+card also shows the latest matching decision; a dry-run edit is displayed separately from the original triage.
+Submission is restricted to the dashboard's local origin; there is no remote review authentication.
+
+The CLI can also list pending reviews and apply decisions using the returned `review_id`:
+
+```bash
+uv run -m backend.review list
+uv run -m backend.review approve REVIEW_ID --reason "Vendor confirms global impact"
+uv run -m backend.review edit REVIEW_ID --scope regional --severity SEV3 --reason "Only São Paulo affected"
+uv run -m backend.review suppress REVIEW_ID --reason "Duplicate alert"
+```
+
+The list includes the vendor updates, proposed severity and scope, and verification evidence. An edit
+can change severity, scope, or both. When scope changes, the review reason replaces the Watcher summary
+in the notification. Approving or editing resumes that incident alone; suppressing sends
+nothing. If the latest poll shows it closed or its vendor impact changed, the old review cannot send an
+alert. Reviews survive process restarts in `data/reviews.sqlite` and keep the original dry-run setting,
+so approving a dry-run review only creates previews.
+
+To try the review UI without polling vendors, seed the São Paulo case from
+`tests/fixtures/human_review_demo.json`:
+
+```bash
+uv run -m backend.review --seed-demo
+```
+
+The command reuses a pending demo review, or queues a fresh one if the last was decided. Seeding does
+not call a model or send notifications. The review is always a dry run. Test it before the next
+real poll removes the unconfigured demo service, or rerun the flag to restore it.
 
 ## Live Watcher faithfulness
 

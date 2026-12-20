@@ -42,6 +42,10 @@ class VerificationConfig(BaseModel):
     results_per_query: int = 5
 
 
+class HumanReviewConfig(BaseModel):
+    enabled: bool = False
+
+
 class TracingConfig(BaseModel):
     enabled: bool = True  # LangSmith
     project: str = "SRE Monitor"
@@ -80,6 +84,7 @@ class Settings(BaseModel):
     llm: LLMConfig = LLMConfig()
     monitor: MonitorConfig = MonitorConfig()
     verification: VerificationConfig = VerificationConfig()
+    human_review: HumanReviewConfig = Field(default_factory=HumanReviewConfig)
     tracing: TracingConfig = TracingConfig()
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     llm_as_judge: LLMAsJudgeConfig = Field(
