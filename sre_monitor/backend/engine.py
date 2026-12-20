@@ -10,12 +10,14 @@ From the sre_monitor directory:
 
 import argparse
 import asyncio
+from collections.abc import Awaitable
 from datetime import datetime, timedelta
 
 from . import store
 from .agents import run_daily_review, run_incident_alert
 from .settings import get_settings, model_label
 from .sources import IMPACT_RANK, Incident, fetch_all
+from .watcher_evaluation import drain_watcher_evaluations
 
 
 def _candidate(incident: Incident, kind: str) -> dict:
@@ -87,6 +89,13 @@ async def run_forever(dry_run: bool = False) -> None:
         await asyncio.sleep(interval)
 
 
+async def _run_one_off(workflow: Awaitable[object]) -> None:
+    try:
+        await workflow
+    finally:
+        await drain_watcher_evaluations()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="SaaS status-page monitor with an SRE agent team")
     parser.add_argument("--once", action="store_true", help="poll the status pages once and exit")
@@ -97,9 +106,9 @@ def main() -> None:
     dry_run = args.dry_run or settings.email.dry_run
     print(f"SRE monitor: {len(settings.services)} status pages, every agent on {model_label()}")
     if args.daily_now:
-        asyncio.run(daily_review(dry_run))
+        asyncio.run(_run_one_off(daily_review(dry_run)))
     elif args.once:
-        asyncio.run(poll_once(dry_run))
+        asyncio.run(_run_one_off(poll_once(dry_run)))
     else:
         print(f"Polling every {settings.monitor.poll_interval_minutes} minutes; daily review after {settings.monitor.daily_review_hour}:00")
         asyncio.run(run_forever(dry_run))

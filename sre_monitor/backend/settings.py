@@ -10,7 +10,7 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
-REPO_ROOT = PROJECT_DIR.parent  # .../sre_monitor, where the shared .env lives
+REPO_ROOT = PROJECT_DIR.parent  # repository root, where the shared .env lives
 load_dotenv(REPO_ROOT / ".env", override=True)
 load_dotenv(PROJECT_DIR / ".env", override=True)
 
@@ -56,6 +56,12 @@ class EvaluationConfig(BaseModel):
     rationale_judge: LLMConfig | None = None
 
 
+class LLMAsJudgeConfig(BaseModel):
+    enabled: bool = False
+    llm: LLMConfig = Field(default_factory=LLMConfig)
+    timeout_seconds: float = Field(default=20, gt=0, allow_inf_nan=False)
+
+
 class EmailConfig(BaseModel):
     recipients: list[str] = []
     priority_recipients: list[str] = []
@@ -76,8 +82,11 @@ class Settings(BaseModel):
     verification: VerificationConfig = VerificationConfig()
     tracing: TracingConfig = TracingConfig()
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
+    llm_as_judge: LLMAsJudgeConfig = Field(
+        default_factory=LLMAsJudgeConfig,
+        validation_alias=AliasChoices("llm_as_judge", "watcher_evaluation"),
+    )
     email: EmailConfig = EmailConfig()
-    ca_bundle: str | None = None
     services: list[ServiceConfig]
 
 
@@ -88,9 +97,9 @@ def get_settings() -> Settings:
     if provider := os.getenv("SRE_LLM_PROVIDER"):
         data.setdefault("llm", {})["provider"] = provider
     settings = Settings(**data)
-    if settings.ca_bundle and Path(settings.ca_bundle).exists():
-        os.environ.setdefault("SSL_CERT_FILE", settings.ca_bundle)
-        os.environ.setdefault("REQUESTS_CA_BUNDLE", settings.ca_bundle)
+    if (ca_bundle := os.getenv("CA_BUNDLE")) and Path(ca_bundle).is_file():
+        os.environ.setdefault("SSL_CERT_FILE", ca_bundle)
+        os.environ.setdefault("REQUESTS_CA_BUNDLE", ca_bundle)
     return settings
 
 
@@ -116,7 +125,10 @@ def model_label(*, evaluation: bool = False) -> str:
 @lru_cache
 def get_llm(*, evaluation: bool = False) -> BaseChatModel:
     """Return the shared workflow model, or the model configured for evaluations."""
-    llm = _llm_config(evaluation=evaluation)
+    return build_llm(_llm_config(evaluation=evaluation))
+
+
+def build_llm(llm: LLMConfig) -> BaseChatModel:
     if llm.provider == "openai":
         from langchain_openai import ChatOpenAI
 

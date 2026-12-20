@@ -7,7 +7,7 @@ from functools import partial
 from pathlib import Path
 from statistics import mean
 
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import RunnableConfig  # pyright: ignore[reportMissingImports]
 
 from sre_monitor.backend.settings import LLMConfig, get_settings
 

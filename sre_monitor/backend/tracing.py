@@ -38,11 +38,10 @@ def _langfuse_handler():
     return LangfuseCallbackHandler()
 
 
-langfuse_callback = _langfuse_handler()
-
-
 def trace_config(mode: str, dry_run: bool) -> dict:
     """Runnable config with the trace callbacks, plus the name and tags Langfuse shows for the run."""
+    # Keep last_trace_id local to this invocation, even if workflows overlap.
+    langfuse_callback = _langfuse_handler()
     callbacks = [deepeval_callback] + ([langfuse_callback] if langfuse_callback else [])
     return {
         "callbacks": callbacks,

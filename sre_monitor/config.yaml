@@ -24,6 +24,13 @@ tracing:
   project: SRE Monitor          # traces appear in this LangSmith project
   langfuse: true                # Langfuse tracing; also needs LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in .env
 
+llm_as_judge:
+  enabled: true                 # live judge; currently scores Watcher faithfulness
+  timeout_seconds: 20           # background budget per batch, including score publishing
+  llm:
+    provider: gemini
+    gemini_model: gemini-3.5-flash-lite
+
 evaluation:
   tracing: langsmith             # local | langsmith | langfuse; separate from workflow tracing
   llm:                          # remove this block to use the workflow model
@@ -39,9 +46,6 @@ email:
   recipients: []
   priority_recipients: []     # extra people for global/priority incidents; defaults to recipients
   dry_run: false              # true saves emails to data/outbox instead of sending them
-
-# CA bundle for networks that intercept TLS. Ignored if the file does not exist.
-ca_bundle: /opt/uber/sase/zscaler_root_ca.pem
 
 # The status pages to watch. Only the site root of each URL is used, so the /history or
 # ?type=incident part of a link is just for reference.

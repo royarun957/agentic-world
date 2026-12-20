@@ -16,6 +16,7 @@ from langchain.agents import create_agent
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import tool
 from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
 from langgraph.types import Command
 from langsmith import traceable
 from pydantic import BaseModel, Field
@@ -29,6 +30,7 @@ from .settings import PROJECT_DIR, get_llm, get_settings, model_label
 from .sources import read_page_text
 from .serper import search_incident_evidence
 from .tracing import trace_config
+from .watcher_evaluation import WatcherEvaluation
 from .prompts import (
     ORCHESTRATOR_PROMPT,
     WATCHER_PROMPT,
@@ -199,28 +201,36 @@ async def orchestrator(
     )
 
 
-async def status_watcher(state: MonitorState) -> Command[Literal["orchestrator"]]:
+async def status_watcher(state: MonitorState, runtime: Runtime[WatcherEvaluation]) -> Command[Literal["orchestrator"]]:
     candidates = state["candidates"]
     result = await get_llm().with_structured_output(WatchReport).ainvoke(
         [SystemMessage(content=WATCHER_PROMPT), HumanMessage(content=json.dumps(candidates, indent=1))]
     )
     by_key = {report.key: report.model_dump() for report in result.reports}
     reports = []
+    fallback_count = 0
     for candidate in candidates:
-        report = by_key.get(candidate["key"]) or {
-            "key": candidate["key"],
-            "is_service_incident": True,
-            "summary": (candidate["updates"] or [candidate["title"]])[0],
-            "affected": candidate["components"],
-        }
+        report = by_key.get(candidate["key"])
+        if report is None:
+            fallback_count += 1
+            report = {
+                "key": candidate["key"],
+                "is_service_incident": True,
+                "summary": (candidate["updates"] or [candidate["title"]])[0],
+                "affected": candidate["components"],
+            }
         reports.append(report)
     store.save_watch_reports(reports)
     confirmed = [report for report in reports if report["is_service_incident"]]
     store.log(
         "Status Watcher",
         "agent",
-        f"Confirmed {len(confirmed)} of {len(reports)} new entries as incidents; handing back to the orchestrator",
+        f"Confirmed {len(confirmed)} of {len(reports)} new entries as incidents"
+        + (f" ({fallback_count} missing model reports filled from vendor entries)" if fallback_count else "")
+        + "; handing back to the orchestrator",
     )
+    if runtime.context is not None:
+        runtime.context.schedule(candidates, by_key)
     return Command(goto="orchestrator", update={"reports": reports, "handoffs": ["status_watcher -> orchestrator"]})
 
 
@@ -709,7 +719,7 @@ async def postmortem_analyst(state: MonitorState) -> Command[Literal["orchestrat
 
 
 def build_graph():
-    graph = StateGraph(MonitorState)
+    graph = StateGraph(MonitorState, context_schema=WatcherEvaluation)
     graph.add_node("orchestrator", orchestrator)
     graph.add_node("status_watcher", status_watcher)
     graph.add_node("triage", triage)
@@ -726,9 +736,11 @@ team = build_graph()
 @traceable(name="SRE Monitor - Incident Alert", run_type="chain")
 async def run_incident_alert(candidates: list[dict], dry_run: bool = False) -> MonitorState:
     store.log("Orchestrator", "trace", f"Incident alert started for {len(candidates)} new or escalated entries")
+    config = trace_config("incident_alert", dry_run)
     return await team.ainvoke(
         {"mode": "incident_alert", "dry_run": dry_run, "candidates": candidates},
-        config={"recursion_limit": 30, **trace_config("incident_alert", dry_run)},
+        config={"recursion_limit": 30, **config},
+        context=WatcherEvaluation.for_run(config["callbacks"]),
     )
 
 

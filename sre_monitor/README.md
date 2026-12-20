@@ -48,6 +48,7 @@ escalated, or undergoing the scheduled daily review.
 - `backend/agents.py` — LangGraph agents, handoffs and workflow guardrails.
 - `backend/tracing.py` — LangSmith setup from `config.yaml`, DeepEval and Langfuse trace callbacks, run names
   and tags.
+- `backend/watcher_evaluation.py` — background faithfulness grades for live Watcher reports.
 - `backend/sources.py` — Statuspage, RSS and Zscaler data collection.
 - `backend/serper.py` — independent outage-evidence search.
 - `backend/emailer.py` — SMTP email and Pushover delivery.
@@ -84,7 +85,13 @@ LANGSMITH_API_KEY=...
 LANGFUSE_PUBLIC_KEY=pk-lf-...
 LANGFUSE_SECRET_KEY=sk-lf-...
 LANGFUSE_BASE_URL=https://cloud.langfuse.com
+
+# Optional PEM trust bundle for networks that intercept TLS
+CA_BUNDLE=/path/to/ca-bundle.pem
 ```
+
+`CA_BUNDLE` is ignored if it is unset or does not point to a file. It does not override explicit
+`SSL_CERT_FILE` or `REQUESTS_CA_BUNDLE` settings.
 
 Langfuse tracing runs when both Langfuse keys are present and `tracing.langfuse` is `true` in `config.yaml`. Each workflow run becomes one trace
 named `SRE Monitor - Incident Alert` or `SRE Monitor - Daily Review`, tagged with the mode and the model, with
@@ -129,6 +136,20 @@ uv run -m backend.engine --once --dry-run
 ```
 
 `--dry-run` writes email and push previews to `data/outbox` instead of sending them.
+
+## Live Watcher faithfulness
+
+When `llm_as_judge.enabled` is `true`, a separate judge (`llm_as_judge.llm`) compares each
+live Watcher `summary` and `affected` list against the matching vendor entry. A score of `1` means the
+claims are supported; `0` flags an unsupported or misleading claim, such as turning “Tokyo only” into
+“worldwide.” Deterministic fallback reports are not graded. The score does not assess incident
+classification or change triage or notifications.
+
+Open the original **SRE Monitor - Incident Alert** trace in LangSmith or Langfuse and look for
+`watcher_faithfulness`, with the incident key and judge's reason. The judge runs only if there is an
+enabled workflow trace to score, including for live `--dry-run` polls. Grades time out after
+`llm_as_judge.timeout_seconds`; `--once` and `--daily-now` allow pending grades to finish within
+that budget after alert handling. The offline dataset runner is unchanged.
 
 ## Evaluation datasets
 
