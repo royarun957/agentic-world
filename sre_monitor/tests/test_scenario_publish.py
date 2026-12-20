@@ -12,13 +12,18 @@ from sre_monitor.tests import scenario_eval, scenario_publish
 class ScenarioPublishTests(unittest.TestCase):
     def setUp(self):
         self.cases = scenario_eval.load_cases("status_watcher")[:2]
+        self.triage_cases = scenario_eval.load_cases("triage")[:2]
 
     def evaluate_case(self, case, **kwargs):
         actual = {"key": case["input"]["key"], **case["expected"]}
-        if case["id"] == self.cases[1]["id"]:
-            actual["is_service_incident"] = not actual["is_service_incident"]
+        if case["id"] == self.triage_cases[1]["id"]:
+            actual["severity"] = "SEV4"
+            relevance = {"score": None, "reason": "Judge error: TimeoutError"}
+        else:
+            relevance = {"score": 0.75, "reason": "Mostly relevant"}
         with patch.object(scenario_eval, "predict", return_value=actual):
-            return scenario_eval.evaluate_case("status_watcher", case, **kwargs)
+            result = scenario_eval.evaluate_case("triage", case, **kwargs)
+        return {**result, "rationale_relevancy": relevance}
 
     def test_langsmith_seeds_empty_dataset_and_reuses_uploaded_examples(self):
         client = Mock()
@@ -82,17 +87,21 @@ class ScenarioPublishTests(unittest.TestCase):
 
     def test_langsmith_records_scores_and_uses_experiment_tracing(self):
         client = Mock()
-        examples = [SimpleNamespace(inputs=case["input"]) for case in self.cases]
+        examples = [SimpleNamespace(inputs=case["input"]) for case in self.triage_cases]
 
-        def experiment(target, *, data, evaluators, **kwargs):
+        def experiment(target, *, data, evaluators, metadata, **kwargs):
             self.assertEqual(data, examples)
+            self.assertEqual(metadata["model"], "openai:eval-model")
             rows = []
             for example, (accuracy, status) in zip(data, ((1, "PASS"), (0, "FAIL")), strict=True):
                 result = target(example.inputs)
-                score, outcome = [EvaluationResult(**entry) for entry in evaluators[0](result)["results"]]
+                score, outcome, *relevance = [EvaluationResult(**entry) for entry in evaluators[0](result)["results"]]
                 self.assertEqual(score.key, "accuracy")
                 self.assertEqual(score.score, accuracy)
                 self.assertEqual(outcome.value, status)
+                self.assertEqual([(r.key, r.score, r.comment) for r in relevance], [
+                    ("rationale_relevancy", 0.75, "Mostly relevant")
+                ] if accuracy else [])
                 rows.append({"run": SimpleNamespace(outputs=result)})
             return rows
 
@@ -102,10 +111,12 @@ class ScenarioPublishTests(unittest.TestCase):
             patch("langsmith.evaluate", side_effect=experiment),
             patch("sre_monitor.backend.tracing.configure_langsmith"),
             patch.object(scenario_publish, "_sync_langsmith", return_value=examples),
+            patch.object(scenario_publish, "model_label", return_value="openai:eval-model") as label,
         ):
-            outcomes = scenario_publish.publish_experiment("langsmith", "status_watcher", self.cases, task)
+            outcomes = scenario_publish.publish_experiment("langsmith", "triage", self.triage_cases, task)
         self.assertEqual([outcome["status"] for outcome in outcomes], ["PASS", "FAIL"])
         self.assertTrue(all(call.kwargs == {"langsmith": True} for call in task.call_args_list))
+        label.assert_called_once_with(evaluation=True)
         client.flush.assert_called_once()
 
     def test_langfuse_records_scores_and_uses_stable_dataset_item_ids(self):
@@ -113,15 +124,19 @@ class ScenarioPublishTests(unittest.TestCase):
         client.api.datasets.get.return_value = SimpleNamespace(id=str(uuid4()))
         client.create_dataset_item.side_effect = lambda **kwargs: SimpleNamespace(**kwargs)
 
-        def experiment(*, task, data, evaluators, **kwargs):
+        def experiment(*, task, data, evaluators, metadata, **kwargs):
+            self.assertEqual(metadata["model"], "openai:eval-model")
             rows = []
-            for item, case, (accuracy, status) in zip(data, self.cases, ((1, "PASS"), (0, "FAIL")), strict=True):
+            for item, case, (accuracy, status) in zip(data, self.triage_cases, ((1, "PASS"), (0, "FAIL")), strict=True):
                 self.assertEqual(item.expected_output, case["expected"])
                 result = task(item=item)
-                score, outcome = evaluators[0](output=result)
+                score, outcome, *relevance = evaluators[0](output=result)
                 self.assertEqual(score.name, "accuracy")
                 self.assertEqual(score.value, accuracy)
                 self.assertEqual(outcome.value, status)
+                self.assertEqual([(r.name, r.value, r.comment) for r in relevance], [
+                    ("rationale_relevancy", 0.75, "Mostly relevant")
+                ] if accuracy else [])
                 rows.append(SimpleNamespace(output=result))
             return SimpleNamespace(item_results=rows, dataset_run_url="https://example.test/experiment")
 
@@ -131,13 +146,15 @@ class ScenarioPublishTests(unittest.TestCase):
             patch.dict(os.environ, {"LANGFUSE_PUBLIC_KEY": "test-key", "LANGFUSE_SECRET_KEY": "test-secret"}),
             patch("langfuse.get_client", return_value=client),
             patch("langfuse.langchain.CallbackHandler", return_value=handler),
+            patch.object(scenario_publish, "model_label", return_value="openai:eval-model") as label,
             patch("builtins.print"),
         ):
-            outcomes = scenario_publish.publish_experiment("langfuse", "status_watcher", self.cases, task)
-            scenario_publish.publish_experiment("langfuse", "status_watcher", self.cases, task)
+            outcomes = scenario_publish.publish_experiment("langfuse", "triage", self.triage_cases, task)
+            scenario_publish.publish_experiment("langfuse", "triage", self.triage_cases, task)
 
         self.assertEqual([outcome["status"] for outcome in outcomes], ["PASS", "FAIL"])
         self.assertTrue(all(call.kwargs == {"config": {"callbacks": [handler]}} for call in task.call_args_list))
+        self.assertEqual(label.call_args_list, [call(evaluation=True)] * 2)
         item_ids = [call.kwargs["id"] for call in client.create_dataset_item.call_args_list]
         self.assertEqual(item_ids[:2], item_ids[2:])
         self.assertNotEqual(item_ids[0], item_ids[1])

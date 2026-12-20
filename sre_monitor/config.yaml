@@ -26,6 +26,12 @@ tracing:
 
 evaluation:
   tracing: langsmith             # local | langsmith | langfuse; separate from workflow tracing
+  llm:                          # remove this block to use the workflow model
+    provider: openai
+    openai_model: gpt-5.4-mini
+  rationale_judge:              # Triage rationale relevancy; remove to skip
+    provider: openai
+    openai_model: gpt-6-luna
 
 email:
   # Defaults to EMAIL_ADDRESS from .env when empty. SMTP settings come from EMAIL_SMTP_SERVER,

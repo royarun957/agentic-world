@@ -52,6 +52,8 @@ class EvaluationConfig(BaseModel):
     tracing: Literal["local", "langsmith", "langfuse"] = Field(
         default="local", validation_alias=AliasChoices("tracing", "backend")
     )
+    llm: LLMConfig | None = None
+    rationale_judge: LLMConfig | None = None
 
 
 class EmailConfig(BaseModel):
@@ -98,16 +100,23 @@ def ssl_context() -> ssl.SSLContext:
     return ssl.create_default_context(cafile=cafile if cafile and Path(cafile).exists() else None)
 
 
-def model_label() -> str:
-    llm = get_settings().llm
+def _llm_config(*, evaluation: bool) -> LLMConfig:
+    settings = get_settings()
+    if evaluation and settings.evaluation.llm is not None:
+        return settings.evaluation.llm
+    return settings.llm
+
+
+def model_label(*, evaluation: bool = False) -> str:
+    llm = _llm_config(evaluation=evaluation)
     model = llm.gemini_model if llm.provider == "gemini" else llm.openai_model
     return f"{llm.provider}:{model}"
 
 
 @lru_cache
-def get_llm() -> BaseChatModel:
-    """The single chat model shared by every agent in a run."""
-    llm = get_settings().llm
+def get_llm(*, evaluation: bool = False) -> BaseChatModel:
+    """Return the shared workflow model, or the model configured for evaluations."""
+    llm = _llm_config(evaluation=evaluation)
     if llm.provider == "openai":
         from langchain_openai import ChatOpenAI
 

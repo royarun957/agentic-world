@@ -34,7 +34,7 @@ def run_triage_prompt(user_input: str) -> str:
     expected_output = expected_trace_output.get()
     if expected_output is not None:
         update_current_trace(input=user_input, expected_output=expected_output)
-    result = get_llm().with_structured_output(TriageReport).invoke(
+    result = get_llm(evaluation=True).with_structured_output(TriageReport).invoke(
         [
             SystemMessage(content=TRIAGE_PROMPT),
             HumanMessage(content=user_input),

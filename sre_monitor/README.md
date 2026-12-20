@@ -138,15 +138,29 @@ impact, notification priority and escalations.
 
 Each scenario has one correct reference. `PASS` means the incident key and every expected field match.
 `FAIL` means at least one field differs or is missing, and `ERROR` means the run couldn't produce a result.
-Failures and errors exit nonzero. The runner does not score free text. Wrong predictions are tested separately
-in unit tests, without changing the scenario labels.
+Failures and errors exit nonzero. Exact-match accuracy does not score free text. Wrong predictions are tested
+separately in unit tests, without changing the scenario labels.
 
-The runner always evaluates both datasets. Choose where to send results in `sre_monitor/config.yaml`:
+The runner always evaluates both datasets. Choose the model and where to send results in `sre_monitor/config.yaml`:
 
 ```yaml
 evaluation:
   tracing: local                  # local | langsmith | langfuse
-x```
+  llm:
+    provider: openai
+    openai_model: gpt-5.4-mini
+  rationale_judge:
+    provider: gemini
+    gemini_model: gemini-3.5-flash-lite
+```
+
+`evaluation.llm` selects the model being tested, independently of the top-level workflow `llm` settings.
+It accepts the same keys, including `gemini_model` for Gemini and optional `reasoning_effort` for OpenAI.
+Omit the entire `evaluation.llm` block to use the workflow model. `evaluation.rationale_judge` enables
+DeepEval Answer Relevancy for the generated Triage rationale only. It scores how relevant the rationale is
+to the incident and triage question (0–1), not whether its claims are correct. It does not change scenario
+accuracy or pass/fail. Remove the judge block to skip these extra model calls. Judge errors leave the
+relevancy score blank and are reported separately.
 
 From the repository root, run the same command for any backend:
 
@@ -158,8 +172,9 @@ The runner calls the configured chat model with the production prompts. It doesn
 write to the monitor database, or send notifications.
 
 `local` prints a summary without uploading anything. Selecting `langsmith` or `langfuse` also syncs
-both datasets and records one experiment per dataset, with `accuracy` (exact-match) and `scenario_status`
-scores. Find the datasets as `sre-monitor-status-watcher` and `sre-monitor-triage`. Remote modes use the
+both datasets and records one experiment per dataset, with `accuracy` (exact-match), `scenario_status`,
+and `rationale_relevancy` for scored Triage rationales. Find the datasets as `sre-monitor-status-watcher`
+and `sre-monitor-triage`. Remote modes use the
 same credentials as workflow tracing, but `evaluation.tracing` controls experiment uploads independently
 of the top-level `tracing` section. Reruns update matching scenario IDs without deleting remote examples or runs.
 

@@ -73,12 +73,14 @@ def _run_langsmith(name: str, cases: list[dict], task) -> list[dict]:
         return task(by_key[inputs["key"]], langsmith=True)
 
     def feedback(outputs: dict) -> dict:
-        return {
-            "results": [
-                {"key": "accuracy", "score": int(outputs["passed"]), "comment": outputs["detail"]},
-                {"key": "scenario_status", "value": outputs["status"]},
-            ]
-        }
+        scores = [
+            {"key": "accuracy", "score": int(outputs["passed"]), "comment": outputs["detail"]},
+            {"key": "scenario_status", "value": outputs["status"]},
+        ]
+        relevance = outputs.get("rationale_relevancy")
+        if relevance is not None and relevance["score"] is not None:
+            scores.append({"key": "rationale_relevancy", "score": relevance["score"], "comment": relevance["reason"]})
+        return {"results": scores}
 
     try:
         results = evaluate(
@@ -87,7 +89,7 @@ def _run_langsmith(name: str, cases: list[dict], task) -> list[dict]:
             evaluators=[feedback],
             experiment_prefix=name,
             client=client,
-            metadata={"model": model_label()},
+            metadata={"model": model_label(evaluation=True)},
             max_concurrency=0,
         )
         return [row["run"].outputs for row in results if row["run"].outputs]
@@ -124,10 +126,16 @@ def _run_langfuse(name: str, cases: list[dict], task) -> list[dict]:
         return task(by_key[item.input["key"]], config={"callbacks": [handler]})
 
     def feedback(*, output: dict, **kwargs) -> list[Evaluation]:
-        return [
+        scores = [
             Evaluation(name="accuracy", value=int(output["passed"]), comment=output["detail"]),
             Evaluation(name="scenario_status", value=output["status"], data_type="CATEGORICAL"),
         ]
+        relevance = output.get("rationale_relevancy")
+        if relevance is not None and relevance["score"] is not None:
+            scores.append(
+                Evaluation(name="rationale_relevancy", value=relevance["score"], comment=relevance["reason"])
+            )
+        return scores
 
     try:
         result = client.run_experiment(
@@ -135,7 +143,7 @@ def _run_langfuse(name: str, cases: list[dict], task) -> list[dict]:
             data=items,
             task=target,
             evaluators=[feedback],
-            metadata={"model": model_label()},
+            metadata={"model": model_label(evaluation=True)},
             max_concurrency=1,
         )
         print(f"Langfuse experiment: {result.dataset_run_url or result.experiment_id}")

@@ -5,10 +5,11 @@ import json
 from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
+from statistics import mean
 
 from langchain_core.runnables import RunnableConfig
 
-from sre_monitor.backend.settings import get_settings
+from sre_monitor.backend.settings import LLMConfig, get_settings
 
 DATASET_DIR = Path(__file__).with_name("datasets")
 DATASETS = ("status_watcher", "triage")
@@ -50,7 +51,7 @@ def predict(
     schema, prompt = (WatchReport, WATCHER_PROMPT) if is_watcher else (TriageReport, TRIAGE_PROMPT)
     messages = [SystemMessage(content=prompt), HumanMessage(content=json.dumps([incident], indent=1))]
     with nullcontext() if langsmith else tracing_context(enabled=False):
-        response = get_llm().with_structured_output(schema).invoke(messages, config=config)
+        response = get_llm(evaluation=True).with_structured_output(schema).invoke(messages, config=config)
     if isinstance(response, WatchReport):
         decisions = response.reports
     elif isinstance(response, TriageReport):
@@ -62,19 +63,27 @@ def predict(
     return decisions[0].model_dump()
 
 
-def evaluate_case(dataset: str, case: dict, **predict_options) -> dict:
+def evaluate_case(dataset: str, case: dict, *, rationale_judge: LLMConfig | None = None, **predict_options) -> dict:
     try:
         prediction = predict(dataset, case["input"], **predict_options)
         status, detail = score_case(case, prediction)
     except Exception as exc:
         prediction, status, detail = None, "ERROR", type(exc).__name__
-    return {
+    result = {
         "case_id": case["id"],
         "prediction": prediction,
         "passed": status == "PASS",
         "status": status,
         "detail": detail,
     }
+    if dataset == "triage" and prediction is not None and rationale_judge is not None:
+        from .rationale_eval import score_rationale
+
+        try:
+            result["rationale_relevancy"] = score_rationale(case["input"], prediction.get("rationale"), rationale_judge)
+        except Exception as exc:
+            result["rationale_relevancy"] = {"score": None, "reason": f"Judge error: {type(exc).__name__}"}
+    return result
 
 
 def main() -> int:
@@ -83,9 +92,11 @@ def main() -> int:
     config = get_settings().evaluation
 
     counts = dict.fromkeys(("PASS", "FAIL", "ERROR"), 0)
+    rationale_scores = []
+    judge_errors = 0
     for dataset in DATASETS:
         cases = load_cases(dataset)
-        task = partial(evaluate_case, dataset)
+        task = partial(evaluate_case, dataset, rationale_judge=config.rationale_judge)
         if config.tracing == "local":
             results = [task(case) for case in cases]
         else:
@@ -97,9 +108,19 @@ def main() -> int:
             result = by_id.get(case["id"], {"status": "ERROR", "detail": "no experiment result returned"})
             status, detail = result["status"], result["detail"]
             counts[status] += 1
+            if relevance := result.get("rationale_relevancy"):
+                if relevance["score"] is None:
+                    judge_errors += 1
+                    detail += f" | rationale: {relevance['reason']}"
+                else:
+                    rationale_scores.append(relevance["score"])
+                    detail += f" | rationale relevancy: {relevance['score']:.2f}"
             print(f"{status:5} {case['id']} ({case['category']}): {detail}", flush=True)
 
     print("\n" + " | ".join(f"{status} {count}" for status, count in counts.items()))
+    if config.rationale_judge is not None:
+        average = f"{mean(rationale_scores):.2f}" if rationale_scores else "not scored"
+        print(f"Triage rationale relevancy: {average} ({len(rationale_scores)} scored, {judge_errors} judge errors)")
     return int(bool(counts["FAIL"] or counts["ERROR"]))
 
 

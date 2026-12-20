@@ -23,7 +23,7 @@ evaluation_model = GeminiModel(
 @observe(name="run_triage_prompt", type="agent")
 def run_triage_prompt(user_input: str) -> str:
     """Run the production triage prompt and return its structured decision."""
-    result = get_llm().with_structured_output(TriageReport).invoke(
+    result = get_llm(evaluation=True).with_structured_output(TriageReport).invoke(
         [
             SystemMessage(content=TRIAGE_PROMPT),
             HumanMessage(content=user_input),
