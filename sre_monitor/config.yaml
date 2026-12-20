@@ -24,6 +24,9 @@ tracing:
   project: SRE Monitor          # traces appear in this LangSmith project
   langfuse: true                # Langfuse tracing; also needs LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in .env
 
+evaluation:
+  tracing: langsmith             # local | langsmith | langfuse; separate from workflow tracing
+
 email:
   # Defaults to EMAIL_ADDRESS from .env when empty. SMTP settings come from EMAIL_SMTP_SERVER,
   # EMAIL_APP_PASSWORD and optionally EMAIL_SMTP_PORT (default 587).

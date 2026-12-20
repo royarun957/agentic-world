@@ -129,6 +129,46 @@ uv run -m backend.engine --once --dry-run
 ```
 
 `--dry-run` writes email and push previews to `data/outbox` instead of sending them.
+
+## Evaluation datasets
+
+`tests/datasets/status_watcher.jsonl` has 25 synthetic examples covering real incidents, maintenance,
+tests, notices and recovery. `tests/datasets/triage.jsonl` has 25 covering SEV1–SEV4, regional versus global
+impact, notification priority and escalations.
+
+Each scenario has one correct reference. `PASS` means the incident key and every expected field match.
+`FAIL` means at least one field differs or is missing, and `ERROR` means the run couldn't produce a result.
+Failures and errors exit nonzero. The runner does not score free text. Wrong predictions are tested separately
+in unit tests, without changing the scenario labels.
+
+The runner always evaluates both datasets. Choose where to send results in `sre_monitor/config.yaml`:
+
+```yaml
+evaluation:
+  tracing: local                  # local | langsmith | langfuse
+x```
+
+From the repository root, run the same command for any backend:
+
+```bash
+uv run -m sre_monitor.tests.scenario_eval
+```
+
+The runner calls the configured chat model with the production prompts. It doesn't poll status pages,
+write to the monitor database, or send notifications.
+
+`local` prints a summary without uploading anything. Selecting `langsmith` or `langfuse` also syncs
+both datasets and records one experiment per dataset, with `accuracy` (exact-match) and `scenario_status`
+scores. Find the datasets as `sre-monitor-status-watcher` and `sre-monitor-triage`. Remote modes use the
+same credentials as workflow tracing, but `evaluation.tracing` controls experiment uploads independently
+of the top-level `tracing` section. Reruns update matching scenario IDs without deleting remote examples or runs.
+
+To check the datasets, scoring and publisher adapters without calling a model or uploading data:
+
+```bash
+uv run python -m unittest sre_monitor.tests.test_scenario_datasets sre_monitor.tests.test_scenario_publish
+```
+
 ## Runtime behavior
 
 A healthy poll with no changes is intentionally silent. Agent logs and LangSmith/Langfuse traces appear only when a

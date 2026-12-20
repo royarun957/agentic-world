@@ -7,7 +7,7 @@ from typing import Literal
 import yaml
 from dotenv import load_dotenv
 from langchain_core.language_models import BaseChatModel
-from pydantic import BaseModel, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = PROJECT_DIR.parent  # .../sre_monitor, where the shared .env lives
@@ -48,6 +48,12 @@ class TracingConfig(BaseModel):
     langfuse: bool = True
 
 
+class EvaluationConfig(BaseModel):
+    tracing: Literal["local", "langsmith", "langfuse"] = Field(
+        default="local", validation_alias=AliasChoices("tracing", "backend")
+    )
+
+
 class EmailConfig(BaseModel):
     recipients: list[str] = []
     priority_recipients: list[str] = []
@@ -67,6 +73,7 @@ class Settings(BaseModel):
     monitor: MonitorConfig = MonitorConfig()
     verification: VerificationConfig = VerificationConfig()
     tracing: TracingConfig = TracingConfig()
+    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     email: EmailConfig = EmailConfig()
     ca_bundle: str | None = None
     services: list[ServiceConfig]
