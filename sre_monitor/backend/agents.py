@@ -20,7 +20,6 @@ from langgraph.types import Command
 from langsmith import traceable
 from pydantic import BaseModel, Field
 
-from deepeval.integrations.langchain import CallbackHandler
 from deepeval.tracing import update_current_trace
 
 from . import store
@@ -29,6 +28,7 @@ from .email_templates import markdown_to_email_html, shell
 from .settings import PROJECT_DIR, get_llm, get_settings, model_label
 from .sources import read_page_text
 from .serper import search_incident_evidence
+from .tracing import trace_config
 from .prompts import (
     ORCHESTRATOR_PROMPT,
     WATCHER_PROMPT,
@@ -47,8 +47,6 @@ SEVERITY_COLOURS = {"SEV1": "#c0392b", "SEV2": "#e67e22", "SEV3": "#f1c40f", "SE
 NextStep = Literal[
     "status_watcher", "triage", "impact_verifier", "postmortem_analyst", "notifier", "finish"
 ]
-
-deepeval_callback = CallbackHandler()
 
 
 class MonitorState(TypedDict, total=False):
@@ -729,11 +727,15 @@ team = build_graph()
 async def run_incident_alert(candidates: list[dict], dry_run: bool = False) -> MonitorState:
     store.log("Orchestrator", "trace", f"Incident alert started for {len(candidates)} new or escalated entries")
     return await team.ainvoke(
-        {"mode": "incident_alert", "dry_run": dry_run, "candidates": candidates}, config={"recursion_limit": 30, "callbacks": [deepeval_callback]}
+        {"mode": "incident_alert", "dry_run": dry_run, "candidates": candidates},
+        config={"recursion_limit": 30, **trace_config("incident_alert", dry_run)},
     )
 
 
 @traceable(name="SRE Monitor - Daily Review", run_type="chain")
 async def run_daily_review(dry_run: bool = False) -> MonitorState:
     store.log("Orchestrator", "trace", "Daily postmortem review started")
-    return await team.ainvoke({"mode": "daily_review", "dry_run": dry_run}, config={"recursion_limit": 30, "callbacks": [deepeval_callback]})
+    return await team.ainvoke(
+        {"mode": "daily_review", "dry_run": dry_run},
+        config={"recursion_limit": 30, **trace_config("daily_review", dry_run)},
+    )

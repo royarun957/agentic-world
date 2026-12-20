@@ -20,7 +20,7 @@ Created by [Arunendu Roy](https://www.linkedin.com/in/arunenduroy/).
 - Generates and emails a daily Markdown incident/postmortem report.
 - Stores operational state, activity and notification history in SQLite.
 - Exposes a live dashboard and read-only JSON API.
-- Sends LangGraph, model and tool traces to LangSmith.
+- Sends LangGraph, model and tool traces to LangSmith, and to Langfuse when its keys are set.
 
 The default configuration monitors GitHub, Cloudflare, Zscaler, OpenAI and Zoom. Services can be added or
 removed in `config.yaml`.
@@ -46,6 +46,8 @@ escalated, or undergoing the scheduled daily review.
 
 - `backend/engine.py` — polling scheduler and command-line entry point.
 - `backend/agents.py` — LangGraph agents, handoffs and workflow guardrails.
+- `backend/tracing.py` — LangSmith setup from `config.yaml`, DeepEval and Langfuse trace callbacks, run names
+  and tags.
 - `backend/sources.py` — Statuspage, RSS and Zscaler data collection.
 - `backend/serper.py` — independent outage-evidence search.
 - `backend/emailer.py` — SMTP email and Pushover delivery.
@@ -77,19 +79,31 @@ PUSHOVER_TOKEN=...
 
 # Optional LangSmith tracing
 LANGSMITH_API_KEY=...
+
+# Optional Langfuse tracing (Langfuse project settings -> API Keys)
+LANGFUSE_PUBLIC_KEY=pk-lf-...
+LANGFUSE_SECRET_KEY=sk-lf-...
+LANGFUSE_BASE_URL=https://cloud.langfuse.com
 ```
+
+Langfuse tracing runs when both Langfuse keys are present and `tracing.langfuse` is `true` in `config.yaml`. Each workflow run becomes one trace
+named `SRE Monitor - Incident Alert` or `SRE Monitor - Daily Review`, tagged with the mode and the model, with
+every agent, model call and tool call nested inside it.
 
 Do not commit `.env`; it is ignored by Git.
 
 Edit `config.yaml` to control:
 
 - `llm.provider`: `openai` or `gemini`. Override one run with `SRE_LLM_PROVIDER=openai`.
+- `llm.reasoning_effort`: reasoning effort for the OpenAI model (`none`, `low`, `medium`, `high`); remove it to use
+  the model's default.
 - `monitor.poll_interval_minutes`: status-page polling frequency.
 - `monitor.daily_review_hour`: local hour for the daily review.
 - `verification.severities`: severities requiring independent verification.
 - `email.recipients` and `email.priority_recipients`: alert destinations.
 - `services`: monitored status pages and source adapters.
 - `tracing.enabled` and `tracing.project`: LangSmith tracing.
+- `tracing.langfuse`: Langfuse tracing (also needs the Langfuse keys in `.env`).
 
 Statuspage services use their JSON API, with RSS as a fallback. Zscaler uses its Trust Portal incident API.
 Each SEV1/SEV2 verification consumes two Serper searches; lower severities consume none.
@@ -115,10 +129,9 @@ uv run -m backend.engine --once --dry-run
 ```
 
 `--dry-run` writes email and push previews to `data/outbox` instead of sending them.
-
 ## Runtime behavior
 
-A healthy poll with no changes is intentionally silent. Agent logs and LangSmith traces appear only when a
+A healthy poll with no changes is intentionally silent. Agent logs and LangSmith/Langfuse traces appear only when a
 new/escalated incident triggers the workflow, when a source fails, or when the daily review runs. The dashboard's
 last-poll timestamp confirms that background monitoring is active.
 

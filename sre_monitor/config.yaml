@@ -4,7 +4,8 @@
 llm:
   provider: openai            # gemini | openai
   gemini_model: gemini-3.5-flash-lite
-  openai_model: gpt-5.4-mini
+  openai_model: gpt-6-luna
+  reasoning_effort: none        # openai only: none | low | medium | high; remove the line for the model's default
 
 monitor:
   poll_interval_minutes: 2    # how often the status pages are checked
@@ -19,8 +20,9 @@ verification:
   results_per_query: 5        # each incident uses one Reddit query and one broader web query
 
 tracing:
-  enabled: true
+  enabled: true                 # LangSmith tracing
   project: SRE Monitor          # traces appear in this LangSmith project
+  langfuse: true                # Langfuse tracing; also needs LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY in .env
 
 email:
   # Defaults to EMAIL_ADDRESS from .env when empty. SMTP settings come from EMAIL_SMTP_SERVER,

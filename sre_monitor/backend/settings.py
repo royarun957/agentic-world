@@ -19,6 +19,7 @@ class LLMConfig(BaseModel):
     provider: Literal["gemini", "openai"] = "gemini"
     gemini_model: str = "gemini-3.5-flash-lite"
     openai_model: str = "gpt-5.4-mini"
+    reasoning_effort: str | None = None  # openai only; None leaves the model's default
 
     @field_validator("provider", mode="before")
     @classmethod
@@ -42,8 +43,9 @@ class VerificationConfig(BaseModel):
 
 
 class TracingConfig(BaseModel):
-    enabled: bool = True
+    enabled: bool = True  # LangSmith
     project: str = "SRE Monitor"
+    langfuse: bool = True
 
 
 class EmailConfig(BaseModel):
@@ -77,8 +79,6 @@ def get_settings() -> Settings:
     if provider := os.getenv("SRE_LLM_PROVIDER"):
         data.setdefault("llm", {})["provider"] = provider
     settings = Settings(**data)
-    os.environ["LANGSMITH_TRACING"] = str(settings.tracing.enabled).lower()
-    os.environ["LANGSMITH_PROJECT"] = settings.tracing.project
     if settings.ca_bundle and Path(settings.ca_bundle).exists():
         os.environ.setdefault("SSL_CERT_FILE", settings.ca_bundle)
         os.environ.setdefault("REQUESTS_CA_BUNDLE", settings.ca_bundle)
@@ -104,7 +104,7 @@ def get_llm() -> BaseChatModel:
     if llm.provider == "openai":
         from langchain_openai import ChatOpenAI
 
-        return ChatOpenAI(model=llm.openai_model)
+        return ChatOpenAI(model=llm.openai_model, reasoning_effort=llm.reasoning_effort)
     from langchain_google_genai import ChatGoogleGenerativeAI
 
     return ChatGoogleGenerativeAI(model=llm.gemini_model, temperature=0)
