@@ -37,7 +37,7 @@ PUSHOVER_TOKEN=your_pushover_application_token
 
 ## Run
 
-The app must run from the `twin` directory because it loads `linkedin.pdf` and `summary.txt` using relative paths:
+From the repository root:
 
 ```bash
 cd twin
@@ -51,6 +51,14 @@ http://127.0.0.1:7860
 ```
 
 Stop the server with `Ctrl+C`.
+
+## Deploy on Render
+
+Create a Python Web Service with **Root Directory** `twin`, **Build Command**
+`pip install -r requirements.txt`, and **Start Command** `python app.py`. Set
+`GOOGLE_API_KEY` in the service's environment. Render supplies `PORT`; Twin
+automatically binds to `0.0.0.0` on that port. Without `PORT`, Twin uses Gradio's
+local server settings.
 
 ## Live reply quality check
 

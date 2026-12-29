@@ -68,5 +68,13 @@ def chat(message, history):
         return _chat(message, history)["reply"]
 
 
+def launch():
+    # Render injects PORT and requires the service to listen on all interfaces.
+    server = {}
+    if port := os.getenv("PORT"):
+        server = {"server_name": "0.0.0.0", "server_port": int(port)}
+    build_ui(chat).launch(css=CSS, theme=THEME, footer_links=["settings"], **server)
+
+
 if __name__ == "__main__":
-    build_ui(chat).launch(css=CSS, theme=THEME, footer_links=["settings"])
+    launch()
