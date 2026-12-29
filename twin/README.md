@@ -5,9 +5,10 @@ A personal AI chatbot that answers questions about Arunendu Roy's career, experi
 ## Features
 
 - Answers professional questions using a LinkedIn profile and personal summary
+- Checks each reply for respectful tone and support from its sources before displaying it
 - Records visitor contact details through tool calling
 - Reports questions it cannot answer through Pushover
-- Includes a responsive custom Gradio theme
+- Includes a responsive profile-and-chat layout with starter prompts
 - Supports light and dark mode
 
 ## Requirements
@@ -51,25 +52,75 @@ http://127.0.0.1:7860
 
 Stop the server with `Ctrl+C`.
 
+## Live reply quality check
+
+After Twin drafts a reply, a separate Gemini call checks two criteria: **respectful** tone and
+**grounded** factual claims. The judge uses `linkedin.pdf` and `summary.txt` for career facts, and
+actual tool outcomes for claims such as “your contact request was sent.” A polite “I don’t know”
+can pass; invented roles, achievements, or dates cannot.
+The judge doesn't receive the visitor's messages or earlier replies. Twin still uses the
+conversation history to draft replies; the judge does not score relevance to the question.
+
+The reply is shown only if both checks pass. If either fails or the judge is unavailable, the
+visitor sees a neutral fallback. This adds one model call per nonempty draft. The judge reviews the
+final text, not the tool calls, so it doesn't undo actions already taken.
+Set `TWIN_JUDGE_MODEL` in `.env` to select a different Gemini judge model with structured output
+support. It defaults to the same model as the chatbot, in a separate call.
+
+For transient API failures such as Gemini returning `503 UNAVAILABLE`, Twin retries the model request
+with backoff: up to four retries for drafting and two for judging. Retries do not rerun notification
+tools. If drafting still returns 503, Twin shows a temporary-busy message; if the judge is still
+unavailable, it withholds the draft and shows the normal fallback.
+
+## LangSmith observability
+
+Set these in the repository `.env` and restart Twin:
+
+```env
+TWIN_LANGSMITH_API_KEY=your_twin_langsmith_key
+TWIN_LANGSMITH_AGENT_ID=twin
+```
+
+In LangSmith, look for **Twin chat** traces under agent `twin` in the **Local** environment.
+Twin records the current message, chat history, final reply, and fallback status. Child spans
+record the full inputs and outputs of the draft model, notification tools, and judge, including
+system prompts, profile evidence, unshown drafts, tool arguments and results, verdicts, and errors.
+Trace payloads are not filtered, so they can include visitor contact details.
+
+Both variables are required to enable tracing. Optionally set
+`TWIN_LANGSMITH_AGENT_ENVIRONMENT` to change the environment or `TWIN_LANGSMITH_ENDPOINT` to use
+a different LangSmith API endpoint from the shared `LANGSMITH_ENDPOINT`.
+
+## Tests
+
+From the repository root, run the tests without model calls, notifications, or trace uploads:
+
+```bash
+uv run python -m unittest discover -s twin/tests
+```
+
 ## Customize
 
 - Replace `linkedin.pdf` with your exported LinkedIn profile.
 - Update `summary.txt` with a short personal introduction.
 - Edit the behavior and guardrails in `context.py`.
 - Change the model in `app.py`.
-- Adjust the interface theme in `styles.py`.
+- Adjust the layout, starter prompts, and theme in `ui.py`.
 - Modify notification tools in `tools.py`.
 
-Restart the app after changing the profile, summary, prompt, or styles.
+Restart the app after changing the profile, summary, prompt, or interface.
 
 ## Project Structure
 
 ```text
 twin/
-├── app.py           # Gradio app and Gemini client
+├── app.py           # Gradio app and chat flow
 ├── context.py       # Profile loading and system prompt
+├── judge.py         # Live tone and factual grounding checks
+├── model_client.py  # Shared Gemini client
+├── observability.py # LangSmith configuration and routing
 ├── tools.py         # Contact and unanswered-question tools
-├── styles.py        # Theme, examples, and browser behavior
+├── ui.py            # Gradio layout, theme, and starter prompts
 ├── summary.txt      # Personal summary
 ├── linkedin.pdf     # LinkedIn profile used as context
 └── requirements.txt # Minimal Python dependencies

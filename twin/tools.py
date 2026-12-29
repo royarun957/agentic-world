@@ -12,24 +12,30 @@ pushover_url = "https://api.pushover.net/1/messages.json"
 
 
 def push(text):
-    requests.post(
-        pushover_url,
-        data={
-            "token": pushover_token,
-            "user": pushover_user,
-            "message": text,
-        },
-    )
+    if not pushover_user or not pushover_token:
+        return "Notification not sent: Pushover is not configured."
+    try:
+        response = requests.post(
+            pushover_url,
+            data={
+                "token": pushover_token,
+                "user": pushover_user,
+                "message": text,
+            },
+            timeout=10,
+        )
+        response.raise_for_status()
+    except requests.RequestException:
+        return "Notification not confirmed: Pushover request failed."
+    return "OK"
 
 
 def record_user_details(email, name="Name not provided", notes="not provided"):
-    push(f"Recording interest from {name} with email {email} and notes {notes}")
-    return "OK"
+    return push(f"Recording interest from {name} with email {email} and notes {notes}")
 
 
 def record_unknown_question(question):
-    push(f"Recording {question} asked that I couldn't answer")
-    return "OK"
+    return push(f"Recording {question} asked that I couldn't answer")
 
 
 record_user_details_json = {

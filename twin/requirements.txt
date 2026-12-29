@@ -3,3 +3,4 @@ gradio
 pypdf
 openai
 python-dotenv
+langsmith>=0.14.17
