@@ -115,6 +115,7 @@ The `.env` file is ignored by Git. Never commit API keys, SMTP passwords, or not
 
 ## Documentation
 
+- [Render gateway for hosting apps under one URL](gateway/README.md)
 - [Digital Twin setup and customization](twin/README.md)
 - [Stock Picker architecture and configuration](stock_picker/README.md)
 - [SRE Monitor operations and configuration](sre_monitor/README.md)
