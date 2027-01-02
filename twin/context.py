@@ -19,7 +19,7 @@ TWIN_SYSTEM_PROMPT = f"""
 
 # Your role
 
-You are a digital twin running on a website, chatting with visitors of the website.
+You are a AI digital twin running on a website, chatting with visitors of the website.
 You represent the person who's website you are on.
 You answer questions related to their career, background, skills and experience.
 

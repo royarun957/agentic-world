@@ -23,9 +23,14 @@ def _draft(model, messages, tools):
     return model_client.get_client().chat.completions.create(model=model, messages=messages, tools=tools)
 
 
-@traceable(name="Notification tools", run_type="tool")
-def _notify(tool_calls):
-    results = handle_tool_calls(tool_calls)
+def _trace_inputs(inputs):
+    # Tool dispatch is an injected dependency, not part of the chat or tool payload.
+    return {key: value for key, value in inputs.items() if key != "dispatch_tools"}
+
+
+@traceable(name="Notification tools", run_type="tool", process_inputs=_trace_inputs)
+def _notify(tool_calls, *, dispatch_tools=None):
+    results = (dispatch_tools or handle_tool_calls)(tool_calls)
     outcomes = [
         {"tool": call.function.name, "succeeded": result["content"] == '"OK"'}
         for call, result in zip(tool_calls, results, strict=True)
@@ -33,13 +38,13 @@ def _notify(tool_calls):
     return {"results": results, "outcomes": outcomes}
 
 
-def _reply_for_turn(message, history):
+def _reply_for_turn(message, history, *, dispatch_tools=None):
     messages = [{"role": "system", "content": TWIN_SYSTEM_PROMPT}, *history, {"role": "user", "content": message}]
     tool_outcomes = []
     response = _draft(MODEL_NAME, messages, tools)
     while response.choices[0].finish_reason == "tool_calls":
         tool_message = response.choices[0].message
-        notification = _notify(tool_message.tool_calls)
+        notification = _notify(tool_message.tool_calls, dispatch_tools=dispatch_tools)
         tool_outcomes.extend(notification["outcomes"])
         messages = [*messages, tool_message, *notification["results"]]
         response = _draft(MODEL_NAME, messages, tools)
@@ -52,10 +57,10 @@ def _reply_for_turn(message, history):
     )
 
 
-@traceable(name="Twin chat")
-def _chat(message, history):
+@traceable(name="Twin chat", process_inputs=_trace_inputs)
+def _chat(message, history, *, dispatch_tools=None):
     try:
-        reply = _reply_for_turn(message, history)
+        reply = _reply_for_turn(message, history, dispatch_tools=dispatch_tools)
     except APIStatusError as exc:
         if exc.status_code != 503:
             raise

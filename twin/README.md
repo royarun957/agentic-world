@@ -104,8 +104,39 @@ a different LangSmith API endpoint from the shared `LANGSMITH_ENDPOINT`.
 From the repository root, run the tests without model calls, notifications, or trace uploads:
 
 ```bash
-uv run python -m unittest discover -s twin/tests
+uv run python -m unittest discover -s twin/tests -p 'test_launch.py'
+uv run python -m unittest discover -s twin/tests -p 'test_reply_judge.py'
 ```
+
+## EvalBus regression suite
+
+The [EvalBus](https://github.com/royarun957/evalbus) suite in `twin/evals/` checks
+Twin's profile answers, AI identity, follow-up context, contact flow (including a
+failed notification), honest uncertainty, and off-topic redirection. Each case
+scores one visitor-facing reply; follow-up cases supply a fixed conversation
+history. Deterministic checks cover fallback replies and tool calls and arguments.
+A separate Gemini judge checks the reply against the case rubric and profile evidence.
+
+From the repository root, with `GOOGLE_API_KEY` set in `.env`:
+
+```bash
+uv run --with-requirements twin/requirements.txt evalbus validate twin/evals/evalbus.yaml
+uv run --with-requirements twin/requirements.txt evalbus run twin/evals/evalbus.yaml
+```
+
+`validate` makes no model calls. `run` calls Gemini for Twin and for scoring, but
+simulates Pushover and disables Twin's LangSmith tracing. Reports are saved locally
+under `twin/evals/results/`; the command exits nonzero if any case fails. Append
+`--case contact-record-email` to run a single case or `--no-save` to skip reports.
+Set `TWIN_EVAL_JUDGE_MODEL` to change only the EvalBus judge model.
+
+To test the EvalBus adapter without making model calls:
+
+```bash
+uv run --with-requirements twin/requirements.txt python -m unittest discover -s twin/evals/tests
+```
+
+The existing DeepEval and Phoenix scripts in `twin/tests/` are separate live evals.
 
 ## Customize
 
@@ -131,7 +162,7 @@ twin/
 ├── ui.py            # Gradio layout, theme, and starter prompts
 ├── summary.txt      # Personal summary
 ├── linkedin.pdf     # LinkedIn profile used as context
-└── requirements.txt # Minimal Python dependencies
+└── requirements.txt # Twin and EvalBus Python dependencies
 ```
 
 ## Alternative Installation

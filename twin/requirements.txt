@@ -4,3 +4,4 @@ pypdf
 openai
 python-dotenv
 langsmith>=0.14.17
+evalbus[gemini] @ git+https://github.com/royarun957/evalbus.git@main
